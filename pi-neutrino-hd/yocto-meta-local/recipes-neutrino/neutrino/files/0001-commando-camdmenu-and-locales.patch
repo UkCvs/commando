@@ -1,0 +1,787 @@
+From: UKCVS Migration <builder@localhost>
+Date: Thu, 10 Dec 2026 21:00:00 +0000
+Subject: [PATCH] Add Team Commando camdmenu and English locales
+
+---
+diff --git a/data/locale/english.locale b/data/locale/english.locale
+index 7e27916f4..4b877802a 100644
+--- a/data/locale/english.locale
++++ b/data/locale/english.locale
+@@ -267,6 +267,27 @@ ca_init_0 Conax-Card
+ ca_init_1 CI module
+ ca_init_2 Conax-Card and CI module
+ cablesetup.provider Cable provider
++camdmenu.camddetect_hint Detecting SoftCams...
++camdmenu.camdmenu Softcam Menu
++camdmenu.camdreset Camd Reset
++camdmenu.camdreset_hint Please wait, Softcam is restarting...
++camdmenu.camdversion Softcam Version
++camdmenu.cccam CCcam
++camdmenu.cccamstart CCcam Start
++camdmenu.cccamstop CCcam Stop
++camdmenu.evocamd Evocamd
++camdmenu.evocamdstart Evocamd Start
++camdmenu.evocamdstop Evocamd Stop
++camdmenu.info Camd Status
++camdmenu.mgcamd MgCamd
++camdmenu.mgcamdstart MgCamd Start
++camdmenu.mgcamdstop MgCamd Stop
++camdmenu.newcamd NewCamd
++camdmenu.newcamdstart NewCamd Start
++camdmenu.newcamdstop NewCamd Stop
++camdmenu.oscam OSCam
++camdmenu.oscamstart OSCam Start
++camdmenu.oscamstop OSCam Stop
+ channellist.additional Additional informations
+ channellist.additional_desc Description
+ channellist.additional_list Event list
+@@ -1217,6 +1238,7 @@ mainmenu.avinputmode HDMI Input (Mode)
+ mainmenu.avinputmode_pip HDMI Input (PiP)
+ mainmenu.channels Channels
+ mainmenu.clearsectionsd Clear EPG cache
++mainmenu.extrasmenu Extras Menu
+ mainmenu.games Games
+ mainmenu.head Main menu
+ mainmenu.lua Lua Plugins
+@@ -1709,7 +1731,7 @@ menu.hint_scan_diseqc Select diseqc switch input for\nthis satellite
+ menu.hint_scan_diseqcorder Diseqc command order for cascaded switches
+ menu.hint_scan_diseqcrepeat Diseqc repeat for cascaded switches
+ menu.hint_scan_diseqctype Select your diseqc / unicable choice\nwith 'advanced' you can use uncommited switches
+-menu.hint_scan_fast CanalDigitaal/TéléSAT/TV Vlaanderen provider scan\nWARNING: diseqc config will be overwritten
++menu.hint_scan_fast CanalDigitaal/TÃ©lÃ©SAT/TV Vlaanderen provider scan\nWARNING: diseqc config will be overwritten
+ menu.hint_scan_fastdiseqc Start diseqc auto-configuration
+ menu.hint_scan_fastprov Select provider to scan
+ menu.hint_scan_fasttype Select fast scan type
+@@ -2618,8 +2640,8 @@ satsetup.fastscan_prov_hda HD Austria
+ satsetup.fastscan_prov_hello Hello
+ satsetup.fastscan_prov_skylink_c Skylink Czech
+ satsetup.fastscan_prov_skylink_s Skylink Slovak
+-satsetup.fastscan_prov_telesat_b TéléSAT Belgium
+-satsetup.fastscan_prov_telesat_l TéléSAT Luxemburg
++satsetup.fastscan_prov_telesat_b TÃ©lÃ©SAT Belgium
++satsetup.fastscan_prov_telesat_l TÃ©lÃ©SAT Luxemburg
+ satsetup.fastscan_prov_tvv_hd TV Vlaanderen (HD)
+ satsetup.fastscan_prov_tvv_sd TV Vlaanderen (SD)
+ satsetup.fastscan_sd SD only
+@@ -2824,6 +2846,11 @@ stringinput.space Space
+ subtitles.charset Charset
+ subtitles.head Subtitles
+ subtitles.stop Stop subtitles
++systeminfo.cpu CPU/Filesystem
++systeminfo.menu System Information
++systeminfo.messages Messages
++systeminfo.performance Performance
++systeminfo.process Memory/Processes
+ terrestrialsetup.area Area
+ terrestrialsetup.provider Terrestrial Provider
+ testmenu Testmenu
+@@ -3079,7 +3106,7 @@ webtv.xml WebTV files
+ webtv.xml.auto Auto-load WebTV files
+ window_size Window size in %
+ wizard.initial_settings Initial settings found
+-wizard.install_settings Do you want to install channels for Astra 19.2°E?
++wizard.install_settings Do you want to install channels for Astra 19.2Â°E?
+ wizard.message_check_for_updates Update
+ wizard.message_check_for_updates_ask_enable Should updates be checked automatically in future? The check up will run automatically at background on each startup. The check up can also be launched manually at any time and can be adjusted by the update settings.
+ wizard.message_check_for_updates_ask_now Now check for updates?
+diff --git a/src/gui/Makefile.am b/src/gui/Makefile.am
+index 6884ae9dd..0c75b9483 100644
+--- a/src/gui/Makefile.am
++++ b/src/gui/Makefile.am
+@@ -75,6 +75,7 @@ libneutrino_gui_a_SOURCES = \
+ 	bookmarkmanager.cpp \
+ 	bouquetlist.cpp \
+ 	buildinfo.cpp \
++	camdmenu.cpp \
+ 	channellist.cpp \
+ 	cec_setup.cpp \
+ 	dboxinfo.cpp \
+diff --git a/src/gui/camdmenu.cpp b/src/gui/camdmenu.cpp
+new file mode 100644
+index 000000000..9a7fba36f
+--- /dev/null
++++ b/src/gui/camdmenu.cpp
+@@ -0,0 +1,469 @@
++/*
++	Ported from Team Commando (UkCvs/commando) for Neutrino-HD (neutrino-ddt).
++	Original: $Id: camdmenu.cpp, v2.3 2008/09/20 19:25:21 mohousch Exp $
++*/
++
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++#include <global.h>
++#include <neutrino.h>
++#include <configfile.h>
++
++#include <driver/fontrenderer.h>
++#include <driver/screen_max.h>
++#include "widget/hintbox.h"
++#include "widget/icons.h"
++
++#include "camdmenu.h"
++
++namespace
++{
++CConfigFile ntp_config(',');
++const std::string ntp_system_cmd_prefix = "/sbin/rdate -s ";
++std::string ntpserver = ntp_config.getString("network_ntpserver", "time.mit.edu");
++std::string ntp_system_cmd = ntp_system_cmd_prefix + ntpserver;
++
++#define OPTIONS_OFF_ON_OPTION_COUNT 2
++const CMenuOptionChooser::keyval OPTIONS_OFF_ON_OPTIONS[OPTIONS_OFF_ON_OPTION_COUNT] =
++{
++	{ 0, LOCALE_OPTIONS_OFF },
++	{ 1, LOCALE_OPTIONS_ON }
++};
++
++bool fileExists(const char *path)
++{
++	FILE *fd = fopen(path, "r");
++	if (!fd)
++		return false;
++	fclose(fd);
++	return true;
++}
++
++void rezapCurrentChannel()
++{
++	CChannelList *channelList = CNeutrinoApp::getInstance()->channelList;
++	if (channelList && channelList->getActiveChannel())
++		channelList->zapToChannel(channelList->getActiveChannel(), true);
++}
++} // namespace
++
++CamdAuswahl::CamdAuswahl()
++{
++	frameBuffer = CFrameBuffer::getInstance();
++	width = 600;
++	hheight = g_Font[SNeutrinoSettings::FONT_TYPE_MENU_TITLE]->getHeight();
++	mheight = g_Font[SNeutrinoSettings::FONT_TYPE_MENU]->getHeight();
++	height = hheight + 13 * mheight + 10;
++
++	x = getScreenStartX(width);
++	y = getScreenStartY(height);
++}
++
++int CamdAuswahl::exec(CMenuTarget *parent, const std::string &actionKey)
++{
++	int res = menu_return::RETURN_REPAINT;
++
++	if (actionKey == "camdreset")
++	{
++		this->CamdReset();
++		return res;
++	}
++
++	if (actionKey == "camdinfo")
++	{
++		this->showCamdInfo();
++		return res;
++	}
++
++	if (parent)
++		parent->hide();
++
++	paint();
++	Settings();
++
++	return res;
++}
++
++void CamdAuswahl::hide()
++{
++	frameBuffer->paintBackgroundBoxRel(x, y, width, height);
++}
++
++void CamdAuswahl::paint()
++{
++	printf("[tuxbox-neutrino] softcam emulators menu\n");
++}
++
++void CamdAuswahl::showCamdInfo()
++{
++	std::string infoText;
++	FILE *fd = fopen("/tmp/ecm.info", "r");
++	if (fd)
++	{
++		char line[256];
++		while (fgets(line, sizeof(line), fd) != NULL)
++			infoText += line;
++		fclose(fd);
++	}
++	else
++	{
++		infoText = "No active softcam ECM info found (/tmp/ecm.info).";
++	}
++
++	ShowHint(LOCALE_CAMDMENU_INFO, infoText.c_str(), 500, 5);
++}
++
++void CamdAuswahl::Settings()
++{
++	int oscam = fileExists("/var/etc/.oscam") ? 1 : 0;
++	int mgcamd = fileExists("/var/etc/.mgcamd") ? 1 : 0;
++	int evocamd = fileExists("/var/etc/.evocamd") ? 1 : 0;
++	int newcamd = fileExists("/var/etc/.newcamd") ? 1 : 0;
++	int CCcam = fileExists("/var/etc/.cccam") ? 1 : 0;
++
++	int shortcut = 1;
++
++	CMenuWidget *scSettings = new CMenuWidget(LOCALE_CAMDMENU_CAMDMENU, NEUTRINO_ICON_LOCK);
++	scSettings->addIntroItems();
++
++	// cam reset
++	scSettings->addItem(new CMenuForwarder(LOCALE_CAMDMENU_CAMDRESET, true, "", this, "camdreset", CRCInput::RC_red));
++
++	// cam info
++	scSettings->addItem(new CMenuForwarder(LOCALE_CAMDMENU_INFO, true, NULL, this, "camdinfo", CRCInput::RC_blue));
++
++	// CCcam name checks
++	if (fileExists("/var/bin/emu/CCcam.ppc"))
++	{
++		if (rename("/var/bin/emu/CCcam.ppc", "/var/bin/emu/CCcam") == 0)
++			puts("CCcam.ppc renamed to CCcam");
++		else
++			perror("Error renaming CCcam.ppc");
++	}
++	if (fileExists("/var/bin/emu/cccam"))
++	{
++		if (rename("/var/bin/emu/cccam", "/var/bin/emu/CCcam") == 0)
++			puts("cccam renamed to CCcam");
++		else
++			perror("Error renaming cccam");
++	}
++
++	bool hasOscam = fileExists("/var/bin/emu/oscam");
++	bool hasMgcamd = fileExists("/var/bin/emu/mgcamd");
++	bool hasEvocamd = fileExists("/var/bin/emu/evocamd");
++	bool hasNewcamd = fileExists("/var/bin/emu/newcamd");
++	bool hasCCcam = fileExists("/var/bin/emu/CCcam");
++
++	CHintBox *CamdDetectionBox = new CHintBox(LOCALE_CAMDMENU_CAMDMENU, g_Locale->getText(LOCALE_CAMDMENU_CAMDDETECT_HINT));
++	CamdDetectionBox->paint();
++
++	if (hasOscam)
++	{
++		COscamDestChangeNotifier *OscamDestinationChanger = new COscamDestChangeNotifier;
++		scSettings->addItem(new CMenuOptionChooser(LOCALE_CAMDMENU_OSCAM, &oscam, OPTIONS_OFF_ON_OPTIONS, OPTIONS_OFF_ON_OPTION_COUNT, true, OscamDestinationChanger, CRCInput::convertDigitToKey(shortcut++)));
++	}
++	if (hasMgcamd)
++	{
++		system("strings /var/bin/emu/mgcamd|grep 'v[0-9]..[0-9]' >>/tmp/emu_versions.txt");
++		CMgCamdDestChangeNotifier *MgCamdDestinationChanger = new CMgCamdDestChangeNotifier;
++		scSettings->addItem(new CMenuOptionChooser(LOCALE_CAMDMENU_MGCAMD, &mgcamd, OPTIONS_OFF_ON_OPTIONS, OPTIONS_OFF_ON_OPTION_COUNT, true, MgCamdDestinationChanger, CRCInput::convertDigitToKey(shortcut++)));
++	}
++	if (hasEvocamd)
++	{
++		CEvoCamdDestChangeNotifier *EvoCamdDestinationChanger = new CEvoCamdDestChangeNotifier;
++		scSettings->addItem(new CMenuOptionChooser(LOCALE_CAMDMENU_EVOCAMD, &evocamd, OPTIONS_OFF_ON_OPTIONS, OPTIONS_OFF_ON_OPTION_COUNT, true, EvoCamdDestinationChanger, CRCInput::convertDigitToKey(shortcut++)));
++	}
++	if (hasNewcamd)
++	{
++		CNewCamdDestChangeNotifier *NewCamdDestinationChanger = new CNewCamdDestChangeNotifier;
++		scSettings->addItem(new CMenuOptionChooser(LOCALE_CAMDMENU_NEWCAMD, &newcamd, OPTIONS_OFF_ON_OPTIONS, OPTIONS_OFF_ON_OPTION_COUNT, true, NewCamdDestinationChanger, CRCInput::convertDigitToKey(shortcut++)));
++	}
++	if (hasCCcam)
++	{
++		system("strings /var/bin/emu/CCcam|grep 'CCcam [0-9].[0-9].[0-9]' >>/tmp/emu_versions.txt");
++		CCCcamDestChangeNotifier *CCcamDestinationChanger = new CCCcamDestChangeNotifier;
++		scSettings->addItem(new CMenuOptionChooser(LOCALE_CAMDMENU_CCCAM, &CCcam, OPTIONS_OFF_ON_OPTIONS, OPTIONS_OFF_ON_OPTION_COUNT, true, CCcamDestinationChanger, CRCInput::convertDigitToKey(shortcut++)));
++	}
++
++	CamdDetectionBox->hide();
++	delete CamdDetectionBox;
++
++	char oscamversion[8] = "N/A";
++	char mgcamdversion[8] = "N/A";
++	char evocamdversion[8] = "N/A";
++	char newcamdversion[8] = "N/A";
++	char CCcamversion[8] = "N/A";
++
++	if (hasOscam || hasMgcamd || hasEvocamd || hasNewcamd || hasCCcam)
++	{
++		scSettings->addItem(new CMenuSeparator(CMenuSeparator::LINE | CMenuSeparator::STRING, LOCALE_CAMDMENU_CAMDVERSION));
++	}
++
++	FILE *tmp_emu_versions = fopen("/tmp/emu_versions.txt", "r");
++	if (tmp_emu_versions)
++	{
++		char buffer[120];
++		while (fgets(buffer, sizeof(buffer), tmp_emu_versions) != NULL)
++		{
++			sscanf(buffer, "v%7s", mgcamdversion);
++			sscanf(buffer, "CCcam %7s", CCcamversion);
++		}
++		fclose(tmp_emu_versions);
++	}
++
++	FILE *emu_versions = fopen("/var/etc/emu_versions.txt", "r");
++	if (emu_versions)
++	{
++		char buffer[120];
++		while (fgets(buffer, sizeof(buffer), emu_versions) != NULL)
++		{
++			sscanf(buffer, "oscam=%7s", oscamversion);
++			sscanf(buffer, "mgcamd=%7s", mgcamdversion);
++			sscanf(buffer, "evocamd=%7s", evocamdversion);
++			sscanf(buffer, "newcamd=%7s", newcamdversion);
++			sscanf(buffer, "CCcam=%7s", CCcamversion);
++		}
++		fclose(emu_versions);
++	}
++
++	if (hasOscam)
++		scSettings->addItem(new CMenuForwarder("OScam Version", false, oscamversion));
++	if (hasMgcamd)
++		scSettings->addItem(new CMenuForwarder("MgCamd Version", false, mgcamdversion));
++	if (hasEvocamd)
++		scSettings->addItem(new CMenuForwarder("EvoCamd Version", false, evocamdversion));
++	if (hasNewcamd)
++		scSettings->addItem(new CMenuForwarder("NewCamd Version", false, newcamdversion));
++	if (hasCCcam)
++		scSettings->addItem(new CMenuForwarder("CCcam Version", false, CCcamversion));
++
++	scSettings->exec(NULL, "");
++	scSettings->hide();
++	delete scSettings;
++}
++
++bool CamdAuswahl::CamdReset()
++{
++	int oscam = fileExists("/var/etc/.oscam") ? 1 : 0;
++	int mgcamd = fileExists("/var/etc/.mgcamd") ? 1 : 0;
++	int evocamd = fileExists("/var/etc/.evocamd") ? 1 : 0;
++	int newcamd = fileExists("/var/etc/.newcamd") ? 1 : 0;
++	int CCcam = fileExists("/var/etc/.cccam") ? 1 : 0;
++
++	CHintBox *CamdResetBox = new CHintBox(LOCALE_CAMDMENU_CAMDRESET, g_Locale->getText(LOCALE_CAMDMENU_CAMDRESET_HINT));
++	CamdResetBox->paint();
++
++	// stop cams
++	if (oscam == 1)
++	{
++		system("touch /tmp/oscam.kill");
++		system("killall -9 oscam");
++		system("sleep 2");
++	}
++	if (mgcamd == 1)
++	{
++		system("kill $( cat /tmp/mgcamd.pid )");
++		system("killall -9 epg-pause");
++		system("killall -9 mgcamd");
++		system("sleep 2");
++	}
++	if (evocamd == 1)
++	{
++		system("kill $( pidof evocamd )");
++		system("killall -9 evocamd");
++		system("sleep 2");
++	}
++	if (newcamd == 1)
++	{
++		system("kill $( cat /tmp/newcamd.pid )");
++		system("killall -9 newcamd");
++		system("sleep 2");
++	}
++	if (CCcam == 1)
++	{
++		system("killall -9 CCcam");
++		system("killall -9 epg-restart");
++		system("sleep 2");
++	}
++
++	// start cams
++	if (oscam == 1)
++	{
++		system(ntp_system_cmd.c_str());
++		system("sleep 1");
++		system("oscam &");
++		system("sleep 6");
++	}
++	if (mgcamd == 1)
++	{
++		system("epg-pause");
++		system("sleep 1");
++		system("mgcamd");
++		system("sleep 1");
++	}
++	if (evocamd == 1)
++	{
++		system("evocamd");
++		system("sleep 1");
++	}
++	if (newcamd == 1)
++	{
++		system("newcamd");
++		system("sleep 1");
++	}
++	if (CCcam == 1)
++	{
++		system("epg-restart &");
++		system("sleep 1");
++		system("CCcam &");
++		system("sleep 1");
++	}
++
++	rezapCurrentChannel();
++
++	CamdResetBox->hide();
++	delete CamdResetBox;
++	return true;
++}
++
++bool COscamDestChangeNotifier::changeNotify(const neutrino_locale_t, void *Data)
++{
++	int oscam = *(int *)Data;
++
++	if (oscam == 1)
++	{
++		system("touch /var/etc/.oscam");
++		system("chmod 755 /var/bin/emu/oscam");
++		system(ntp_system_cmd.c_str());
++		system("sleep 1");
++		system("oscam &");
++		system("sleep 1");
++		rezapCurrentChannel();
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_OSCAMSTART), 450, 2);
++	}
++	else
++	{
++		system("touch /tmp/oscam.kill");
++		system("killall -9 oscam");
++		system("rm /var/etc/.oscam");
++		system("rm /tmp/ecm.info");
++		system("rm /tmp/oscam.ver");
++		system("rm /tmp/pid.info");
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_OSCAMSTOP), 450, 2);
++	}
++	return true;
++}
++
++bool CMgCamdDestChangeNotifier::changeNotify(const neutrino_locale_t, void *Data)
++{
++	int mgcamd = *(int *)Data;
++
++	if (mgcamd == 1)
++	{
++		system("touch /var/etc/.mgcamd");
++		system("chmod 755 /var/bin/emu/mgcamd");
++		system("epg-pause");
++		system("sleep 1");
++		system("mgcamd");
++		system("sleep 1");
++		rezapCurrentChannel();
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_MGCAMDSTART), 450, 2);
++	}
++	else
++	{
++		system("kill $( cat /tmp/mgcamd.pid )");
++		system("killall -9 mgcamd");
++		system("killall -9 epg-pause");
++		system("rm /var/etc/.mgcamd");
++		system("rm /tmp/ecm.info");
++		system("rm /tmp/mgshare.info");
++		system("rm /tmp/mgstat.info");
++		system("rm /tmp/pid.info");
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_MGCAMDSTOP), 450, 2);
++	}
++	return true;
++}
++
++bool CEvoCamdDestChangeNotifier::changeNotify(const neutrino_locale_t, void *Data)
++{
++	int evocamd = *(int *)Data;
++
++	if (evocamd == 1)
++	{
++		system("touch /var/etc/.evocamd");
++		system("chmod 755 /var/bin/emu/evocamd");
++		system("evocamd");
++		system("sleep 1");
++		rezapCurrentChannel();
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_EVOCAMDSTART), 450, 2);
++	}
++	else
++	{
++		system("kill $( pidof evocamd )");
++		system("killall -9 evocamd");
++		system("rm /var/etc/.evocamd");
++		system("rm /tmp/ecm.info");
++		system("rm /tmp/pid.info");
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_EVOCAMDSTOP), 450, 2);
++	}
++	return true;
++}
++
++bool CNewCamdDestChangeNotifier::changeNotify(const neutrino_locale_t, void *Data)
++{
++	int newcamd = *(int *)Data;
++
++	if (newcamd == 1)
++	{
++		system("touch /var/etc/.newcamd");
++		system("chmod 755 /var/bin/emu/newcamd");
++		system("newcamd");
++		system("sleep 1");
++		rezapCurrentChannel();
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_NEWCAMDSTART), 450, 2);
++	}
++	else
++	{
++		system("kill $( cat /tmp/newcamd.pid )");
++		system("killall -9 newcamd");
++		system("rm /var/etc/.newcamd");
++		system("rm /tmp/cainfo.txt");
++		system("rm /tmp/pid.info");
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_NEWCAMDSTOP), 450, 2);
++	}
++	return true;
++}
++
++bool CCCcamDestChangeNotifier::changeNotify(const neutrino_locale_t, void *Data)
++{
++	int CCcam = *(int *)Data;
++
++	if (CCcam == 1)
++	{
++		system("touch /var/etc/.cccam");
++		system("epg-restart &");
++		system("sleep 1");
++		system("chmod 755 /var/bin/emu/CCcam");
++		system("CCcam &");
++		system("sleep 1");
++		rezapCurrentChannel();
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_CCCAMSTART), 450, 2);
++	}
++	else
++	{
++		system("killall -9 CCcam");
++		system("killall -9 epg-restart");
++		system("rm /var/etc/.cccam");
++		system("rm /tmp/ecm.info");
++		system("rm /tmp/ecm0.info");
++		ShowHint(LOCALE_MESSAGEBOX_INFO, g_Locale->getText(LOCALE_CAMDMENU_CCCAMSTOP), 450, 2);
++	}
++	return true;
++}
+diff --git a/src/gui/camdmenu.h b/src/gui/camdmenu.h
+new file mode 100644
+index 000000000..998469276
+--- /dev/null
++++ b/src/gui/camdmenu.h
+@@ -0,0 +1,65 @@
++/*
++	Ported from Team Commando (UkCvs/commando) for Neutrino-HD (neutrino-ddt).
++	Original: $Id: camdmenu.h, v2.3 2008/09/20 19:25:21 mohousch Exp $
++*/
++
++#ifndef __camdmenu__
++#define __camdmenu__
++
++#include <string>
++#include "widget/menue.h"
++
++class CFrameBuffer;
++
++class COscamDestChangeNotifier : public CChangeObserver
++{
++	public:
++		bool changeNotify(const neutrino_locale_t, void * Data);
++};
++
++class CMgCamdDestChangeNotifier : public CChangeObserver
++{
++	public:
++		bool changeNotify(const neutrino_locale_t, void * Data);
++};
++
++class CEvoCamdDestChangeNotifier : public CChangeObserver
++{
++	public:
++		bool changeNotify(const neutrino_locale_t, void * Data);
++};
++
++class CNewCamdDestChangeNotifier : public CChangeObserver
++{
++	public:
++		bool changeNotify(const neutrino_locale_t, void * Data);
++};
++
++class CCCcamDestChangeNotifier : public CChangeObserver
++{
++	public:
++		bool changeNotify(const neutrino_locale_t, void * Data);
++};
++
++class CamdAuswahl : public CMenuTarget, public CChangeObserver
++{
++	private:
++		CFrameBuffer *frameBuffer;
++		int x;
++		int y;
++		int width;
++		int height;
++		int hheight, mheight; // head/menu font height
++
++		void showCamdInfo();
++
++	public:
++		CamdAuswahl();
++		bool CamdReset();
++		void paint();
++		void hide();
++		int exec(CMenuTarget *parent, const std::string &actionKey);
++		void Settings();
++};
++
++#endif //__camdmenu__
+diff --git a/src/neutrino_menue.cpp b/src/neutrino_menue.cpp
+index 031b64936..021067fa2 100644
+--- a/src/neutrino_menue.cpp
++++ b/src/neutrino_menue.cpp
+@@ -40,6 +40,7 @@
+ #include "gui/bedit/bouqueteditor_bouquets.h"
+ #include "gui/bouquetlist.h"
+ #include "gui/cam/cam_menu.h"
+ #include "gui/cam/cam_port.h"
++#include "gui/camdmenu.h"
+ #include "gui/dboxinfo.h"
+ #include "gui/epgplus.h"
+ #include "gui/favorites.h"
+@@ -407,6 +408,11 @@ void CNeutrinoApp::InitMenuSettings()
+ 	mf->setHint(NEUTRINO_ICON_HINT_CI, LOCALE_MENU_HINT_CI);
+ 	personalize.addItem(MENU_SETTINGS, mf, &g_settings.personalize[SNeutrinoSettings::P_MSET_CISETTINGS]);
+ 
++	// softcam menu (ported from Team Commando)
++	mf = new CMenuForwarder(LOCALE_CAMDMENU_CAMDMENU, true, NULL, new CamdAuswahl());
++	mf->setHint(NEUTRINO_ICON_HINT_CI, LOCALE_CAMDMENU_CAMDMENU);
++	personalize.addItem(MENU_SETTINGS, mf);
++
+ 	// keybindings
+ 	mf = new CMenuForwarder(LOCALE_MAINSETTINGS_KEYBINDING, true, NULL, new CKeybindSetup());
+ 	mf->setHint(NEUTRINO_ICON_HINT_KEYS, LOCALE_MENU_HINT_KEYS);
+diff --git a/src/system/locals.h b/src/system/locals.h
+index 11d7f36f4..65db2de34 100644
+--- a/src/system/locals.h
++++ b/src/system/locals.h
+@@ -294,6 +294,27 @@ typedef enum
+ 	LOCALE_CA_INIT_1,
+ 	LOCALE_CA_INIT_2,
+ 	LOCALE_CABLESETUP_PROVIDER,
++	LOCALE_CAMDMENU_CAMDDETECT_HINT,
++	LOCALE_CAMDMENU_CAMDMENU,
++	LOCALE_CAMDMENU_CAMDRESET,
++	LOCALE_CAMDMENU_CAMDRESET_HINT,
++	LOCALE_CAMDMENU_CAMDVERSION,
++	LOCALE_CAMDMENU_CCCAM,
++	LOCALE_CAMDMENU_CCCAMSTART,
++	LOCALE_CAMDMENU_CCCAMSTOP,
++	LOCALE_CAMDMENU_EVOCAMD,
++	LOCALE_CAMDMENU_EVOCAMDSTART,
++	LOCALE_CAMDMENU_EVOCAMDSTOP,
++	LOCALE_CAMDMENU_INFO,
++	LOCALE_CAMDMENU_MGCAMD,
++	LOCALE_CAMDMENU_MGCAMDSTART,
++	LOCALE_CAMDMENU_MGCAMDSTOP,
++	LOCALE_CAMDMENU_NEWCAMD,
++	LOCALE_CAMDMENU_NEWCAMDSTART,
++	LOCALE_CAMDMENU_NEWCAMDSTOP,
++	LOCALE_CAMDMENU_OSCAM,
++	LOCALE_CAMDMENU_OSCAMSTART,
++	LOCALE_CAMDMENU_OSCAMSTOP,
+ 	LOCALE_CHANNELLIST_ADDITIONAL,
+ 	LOCALE_CHANNELLIST_ADDITIONAL_DESC,
+ 	LOCALE_CHANNELLIST_ADDITIONAL_LIST,
+@@ -1244,6 +1265,7 @@ typedef enum
+ 	LOCALE_MAINMENU_AVINPUTMODE_PIP,
+ 	LOCALE_MAINMENU_CHANNELS,
+ 	LOCALE_MAINMENU_CLEARSECTIONSD,
++	LOCALE_MAINMENU_EXTRASMENU,
+ 	LOCALE_MAINMENU_GAMES,
+ 	LOCALE_MAINMENU_HEAD,
+ 	LOCALE_MAINMENU_LUA,
+@@ -2851,6 +2873,11 @@ typedef enum
+ 	LOCALE_SUBTITLES_CHARSET,
+ 	LOCALE_SUBTITLES_HEAD,
+ 	LOCALE_SUBTITLES_STOP,
++	LOCALE_SYSTEMINFO_CPU,
++	LOCALE_SYSTEMINFO_MENU,
++	LOCALE_SYSTEMINFO_MESSAGES,
++	LOCALE_SYSTEMINFO_PERFORMANCE,
++	LOCALE_SYSTEMINFO_PROCESS,
+ 	LOCALE_TERRESTRIALSETUP_AREA,
+ 	LOCALE_TERRESTRIALSETUP_PROVIDER,
+ 	LOCALE_TESTMENU,
+@@ -3138,5 +3165,6 @@ typedef enum
+ 	LOCALE_ZAPITSETUP_LAST_TV,
+ 	LOCALE_ZAPITSETUP_LAST_USE,
+ 	LOCALE_ZAPTOTIMER_ANNOUNCE
++
+ } neutrino_locale_t;
+ #endif
+diff --git a/src/system/locals_intern.h b/src/system/locals_intern.h
+index eb1998996..e60144db1 100644
+--- a/src/system/locals_intern.h
++++ b/src/system/locals_intern.h
+@@ -294,6 +294,27 @@ const char * locale_real_names[] =
+ 	"ca_init_1",
+ 	"ca_init_2",
+ 	"cablesetup.provider",
++	"camdmenu.camddetect_hint",
++	"camdmenu.camdmenu",
++	"camdmenu.camdreset",
++	"camdmenu.camdreset_hint",
++	"camdmenu.camdversion",
++	"camdmenu.cccam",
++	"camdmenu.cccamstart",
++	"camdmenu.cccamstop",
++	"camdmenu.evocamd",
++	"camdmenu.evocamdstart",
++	"camdmenu.evocamdstop",
++	"camdmenu.info",
++	"camdmenu.mgcamd",
++	"camdmenu.mgcamdstart",
++	"camdmenu.mgcamdstop",
++	"camdmenu.newcamd",
++	"camdmenu.newcamdstart",
++	"camdmenu.newcamdstop",
++	"camdmenu.oscam",
++	"camdmenu.oscamstart",
++	"camdmenu.oscamstop",
+ 	"channellist.additional",
+ 	"channellist.additional_desc",
+ 	"channellist.additional_list",
+@@ -1244,6 +1265,7 @@ const char * locale_real_names[] =
+ 	"mainmenu.avinputmode_pip",
+ 	"mainmenu.channels",
+ 	"mainmenu.clearsectionsd",
++	"mainmenu.extrasmenu",
+ 	"mainmenu.games",
+ 	"mainmenu.head",
+ 	"mainmenu.lua",
+@@ -2851,6 +2873,11 @@ const char * locale_real_names[] =
+ 	"subtitles.charset",
+ 	"subtitles.head",
+ 	"subtitles.stop",
++	"systeminfo.cpu",
++	"systeminfo.menu",
++	"systeminfo.messages",
++	"systeminfo.performance",
++	"systeminfo.process",
+ 	"terrestrialsetup.area",
+ 	"terrestrialsetup.provider",
+ 	"testmenu",
+@@ -3138,5 +3165,6 @@ const char * locale_real_names[] =
+ 	"zapitsetup.last_tv",
+ 	"zapitsetup.last_use",
+ 	"zaptotimer.announce"
++
+ };
+ #endif

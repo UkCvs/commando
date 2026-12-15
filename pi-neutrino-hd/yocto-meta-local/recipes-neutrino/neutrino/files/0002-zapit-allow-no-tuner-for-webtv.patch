@@ -1,0 +1,112 @@
+From: Builder <builder@localhost>
+Subject: [PATCH] zapit: allow starting without DVB tuner for WebTV/WebRadio
+
+Allow CZapit::Start() to continue when live_fe == NULL so WebTV and WebRadio
+playlists load and zapit IPC starts even without a physical DVB tuner.
+
+---
+diff --git a/src/zapit/zapit.cpp b/src/zapit/zapit.cpp
+index f52ebab66..4c4922e9b 100644
+--- a/src/zapit/zapit.cpp
++++ b/src/zapit/zapit.cpp
+@@ -1030,12 +1030,12 @@ bool CZapit::StartPip(const t_channel_id channel_id, int pip)
+ 	}
+ 	INFO("[pip %d] zap to %s (%llx tp %llx)", pip, newchannel->getName().c_str(), newchannel->getChannelID(), newchannel->getTransponderId());
+ 
+-	if (need_lock)
++	if (need_lock && live_fe)
+ 		CFEManager::getInstance()->lockFrontend(live_fe);
+ 
+ 	CFrontend * frontend = CFEManager::getInstance()->allocateFE(newchannel);
+ 
+-	if (need_lock)
++	if (need_lock && live_fe)
+ 		CFEManager::getInstance()->unlockFrontend(live_fe);
+ 
+ 	if(frontend == NULL) {
+@@ -1698,7 +1698,7 @@ bool CZapit::ZapForEpg(const t_channel_id channel_id, bool instandby)
+ 	/* no need to lock fe in standby mode,
+ 	   epg scan should care to not call this if recording running */
+ 	if (!instandby) {
+-		if (!IS_WEBCHAN(live_channel_id))
++		if (live_fe && !IS_WEBCHAN(live_channel_id))
+ 			CFEManager::getInstance()->lockFrontend(live_fe);
+ #if ENABLE_PIP
+ 		if (pip_fe[0] /* && pip_fe[0] != live_fe */)
+@@ -1708,7 +1708,7 @@ bool CZapit::ZapForEpg(const t_channel_id channel_id, bool instandby)
+ 	CFrontend * frontend = CFEManager::getInstance()->allocateFE(newchannel);
+ 
+ 	if (!instandby) {
+-		if (!IS_WEBCHAN(live_channel_id))
++		if (live_fe && !IS_WEBCHAN(live_channel_id))
+ 			CFEManager::getInstance()->unlockFrontend(live_fe);
+ #if ENABLE_PIP
+ 		if (pip_fe[0] /* && pip_fe[0] != live_fe */)
+@@ -2105,7 +2105,8 @@ void CZapit::unlockPlayBack(const bool /*sendpmt*/)
+ 		StartPlayBack(current_channel);
+ 		SendPMT();
+ 	} else {
+-		live_fe->setTsidOnid(0);
++		if (live_fe)
++			live_fe->setTsidOnid(0);
+ 		if (!ZapIt(lock_channel_id))
+ 			SendEvent(CZapitClient::EVT_ZAP_FAILED, &lock_channel_id, sizeof(lock_channel_id));
+ 		lock_channel_id = 0;
+@@ -2405,7 +2406,8 @@ bool CZapit::ParseCommand(CBasicMessage::Header &rmsg, int connfd)
+ #endif
+ 		DBG("[zapit] sending EVT_SERVICES_CHANGED\n");
+ 		SendEvent(CZapitClient::EVT_SERVICES_CHANGED);
+-		live_fe->setTsidOnid(0);
++		if (live_fe)
++			live_fe->setTsidOnid(0);
+ 		//ZapIt(live_channel_id, current_is_nvod);
+ 		//SendEvent(CZapitClient::EVT_BOUQUETS_CHANGED);
+ 		break;
+@@ -2445,6 +2447,8 @@ bool CZapit::ParseCommand(CBasicMessage::Header &rmsg, int connfd)
+ 		break;
+ 	case CZapitMessages::CMD_TUNE_TP: {
+ 			CBasicServer::receive_data(connfd, &TP, sizeof(TP));
++			if (!live_fe)
++				break;
+ 			sig_delay = 0;
+ 			TP.feparams.inversion = INVERSION_AUTO;
+ 			const char *name = scanProviders.empty() ? "unknown" : scanProviders.begin()->second.c_str();
+@@ -2820,7 +2824,8 @@ bool CZapit::ParseCommand(CBasicMessage::Header &rmsg, int connfd)
+ 			if (msgBool.truefalse)
+ 				SendPMT();
+ 		} else {
+-			live_fe->setTsidOnid(0);
++			if (live_fe)
++				live_fe->setTsidOnid(0);
+ 			if (!ZapIt(lock_channel_id))
+ 				SendEvent(CZapitClient::EVT_ZAP_FAILED, &lock_channel_id, sizeof(lock_channel_id));
+ 			lock_channel_id = 0;
+@@ -2973,7 +2978,7 @@ bool CZapit::ParseCommand(CBasicMessage::Header &rmsg, int connfd)
+ 					0
+ 					);
+ 
+-			channel->delsys = live_fe->getCurrentDeliverySystem();
++			channel->delsys = live_fe ? live_fe->getCurrentDeliverySystem() : UNKNOWN_DS;
+ 			CServiceManager::getInstance()->AddNVODChannel(channel);
+ 		}
+ 
+@@ -3061,7 +3066,7 @@ bool CZapit::ParseCommand(CBasicMessage::Header &rmsg, int connfd)
+ 		CZapitMessages::commandMotor msgMotor;
+ 		CBasicServer::receive_data(connfd, &msgMotor, sizeof(msgMotor));
+ 		printf("[zapit] received motor command: %x %x %x %x %x %x\n", msgMotor.cmdtype, msgMotor.address, msgMotor.cmd, msgMotor.num_parameters, msgMotor.param1, msgMotor.param2);
+-		if(msgMotor.cmdtype > 0x20)
++		if(live_fe && msgMotor.cmdtype > 0x20)
+ 		live_fe->sendMotorCommand(msgMotor.cmdtype, msgMotor.address, msgMotor.cmd, msgMotor.num_parameters, msgMotor.param1, msgMotor.param2);
+ 		// TODO !!
+ 		//else if(current_channel)
+@@ -3590,8 +3595,8 @@ bool CZapit::Start(Z_start_arg *ZapStart_arg)
+ #endif
+ 	ca = cCA::GetInstance();
+ 
+-	if (live_fe == NULL) /* no frontend found? */
+-		return false;
++	if (live_fe == NULL) /* no frontend found: continue so WebTV/WebRadio work without DVB */
++		INFO("no frontend found, starting zapit without DVB tuner");
+ 	//LoadSettings();
+ 	//LoadAudioMap();
+ 
