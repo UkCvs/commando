@@ -62,6 +62,15 @@ static GstFlowReturn raspi_on_new_sample(GstElement *sink, gpointer /*user_data*
 	if (!sample)
 		return GST_FLOW_OK;
 
+	pthread_mutex_lock(&g_raspi_vid_mutex);
+	bool active = g_raspi_active;
+	pthread_mutex_unlock(&g_raspi_vid_mutex);
+	if (!active)
+	{
+		gst_sample_unref(sample);
+		return GST_FLOW_FLUSHING;
+	}
+
 	GstCaps *caps = gst_sample_get_caps(sample);
 	GstBuffer *buf = gst_sample_get_buffer(sample);
 	GstVideoInfo vinfo;
