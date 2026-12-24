@@ -1,0 +1,604 @@
+From 770332f14a8a5dbd478131fcadbd94e34ab2254f Mon Sep 17 00:00:00 2001
+From: UKCVS Builder <builder@localhost>
+Date: Thu, 24 Dec 2026 20:56:10 +0000
+Subject: [PATCH] Add VPN Manager menu under System settings
+
+---
+ data/locale/english.locale |  14 ++
+ src/gui/Makefile.am        |   1 +
+ src/gui/vpnmenu.cpp        | 421 +++++++++++++++++++++++++++++++++++++
+ src/gui/vpnmenu.h          |  40 ++++
+ src/neutrino_menue.cpp     |   6 +
+ src/system/locals.h        |  14 ++
+ src/system/locals_intern.h |  14 ++
+ 7 files changed, 510 insertions(+)
+ create mode 100644 src/gui/vpnmenu.cpp
+ create mode 100644 src/gui/vpnmenu.h
+
+diff --git a/data/locale/english.locale b/data/locale/english.locale
+index f0b99c2eb..3f4406177 100644
+--- a/data/locale/english.locale
++++ b/data/locale/english.locale
+@@ -3069,6 +3069,20 @@ videomenu.zappingmode_hold Hold screen
+ videomenu.zappingmode_holdtilllock Hold screen until lock
+ videomenu.zappingmode_mute Black screen
+ videomenu.zappingmode_mutetilllock Black screen until lock
++vpnmenu.autostart Auto-Start on Boot
++vpnmenu.connect Connect / Reconnect VPN
++vpnmenu.cycle_now Test & Cycle POPs if Not Connecting
++vpnmenu.cycle_pops Failover Cycle POPs
++vpnmenu.disconnect Disconnect VPN
++vpnmenu.head VPN Manager
++vpnmenu.hint Configure OpenVPN / WireGuard, check status, and cycle failover POPs
++vpnmenu.pop Primary POP / Region
++vpnmenu.provider VPN Provider
++vpnmenu.status Detect / Show VPN Status
++vpnmenu.type VPN Type
++vpnmenu.type_off Off (Direct)
++vpnmenu.type_openvpn OpenVPN
++vpnmenu.type_wireguard WireGuard
+ weather.api_key Weather API key (OpenWeather)
+ weather.api_version Weather API version
+ weather.direction_e E
+diff --git a/src/gui/Makefile.am b/src/gui/Makefile.am
+index 0c75b9483..d18fe0a83 100644
+--- a/src/gui/Makefile.am
++++ b/src/gui/Makefile.am
+@@ -76,6 +76,7 @@ libneutrino_gui_a_SOURCES = \
+ 	bouquetlist.cpp \
+ 	buildinfo.cpp \
+ 	camdmenu.cpp \
++	vpnmenu.cpp \
+ 	channellist.cpp \
+ 	cec_setup.cpp \
+ 	dboxinfo.cpp \
+diff --git a/src/gui/vpnmenu.cpp b/src/gui/vpnmenu.cpp
+new file mode 100644
+index 000000000..328e58d74
+--- /dev/null
++++ b/src/gui/vpnmenu.cpp
+@@ -0,0 +1,421 @@
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <sstream>
++#include <algorithm>
++
++#include <global.h>
++#include <neutrino.h>
++#include <driver/screen_max.h>
++#include <gui/widget/hintbox.h>
++#include <gui/widget/msgbox.h>
++#include <gui/widget/icons.h>
++
++#include "vpnmenu.h"
++
++namespace
++{
++std::string trimLine(const std::string &s)
++{
++	size_t start = s.find_first_not_of(" \t\r\n");
++	if (start == std::string::npos)
++		return "";
++	size_t end = s.find_last_not_of(" \t\r\n");
++	return s.substr(start, end - start + 1);
++}
++
++#define VPN_TYPE_COUNT 3
++const CMenuOptionChooser::keyval_ext VPN_TYPE_OPTIONS[VPN_TYPE_COUNT] =
++{
++	{ 0, LOCALE_VPNMENU_TYPE_OFF, NULL },
++	{ 1, LOCALE_VPNMENU_TYPE_OPENVPN, NULL },
++	{ 2, LOCALE_VPNMENU_TYPE_WIREGUARD, NULL }
++};
++
++#define VPN_PROVIDER_COUNT 6
++const CMenuOptionChooser::keyval_ext VPN_PROVIDER_OPTIONS[VPN_PROVIDER_COUNT] =
++{
++	{ 0, NONEXISTANT_LOCALE, "PIA (Private Internet Access)" },
++	{ 1, NONEXISTANT_LOCALE, "NordVPN" },
++	{ 2, NONEXISTANT_LOCALE, "ProtonVPN" },
++	{ 3, NONEXISTANT_LOCALE, "Surfshark" },
++	{ 4, NONEXISTANT_LOCALE, "ExpressVPN" },
++	{ 5, NONEXISTANT_LOCALE, "Custom (.ovpn / .conf)" }
++};
++
++const char *PROVIDER_IDS[VPN_PROVIDER_COUNT] =
++{
++	"pia", "nordvpn", "protonvpn", "surfshark", "expressvpn", "custom"
++};
++
++#define VPN_OFF_ON_COUNT 2
++const CMenuOptionChooser::keyval VPN_OFF_ON_OPTIONS[VPN_OFF_ON_COUNT] =
++{
++	{ 0, LOCALE_OPTIONS_OFF },
++	{ 1, LOCALE_OPTIONS_ON }
++};
++} // namespace
++
++CVpnMenu::CVpnMenu()
++{
++	width = 50;
++	vpn_type = "openvpn";
++	vpn_provider = "pia";
++	vpn_pop = "latvia";
++	vpn_cycle_pops = "";
++	vpn_autostart = 1;
++}
++
++std::string CVpnMenu::runCmd(const std::string &cmd, int *exit_code)
++{
++	std::string out;
++	FILE *fp = popen(cmd.c_str(), "r");
++	if (!fp)
++	{
++		if (exit_code)
++			*exit_code = -1;
++		return "";
++	}
++	char buf[512];
++	while (fgets(buf, sizeof(buf), fp) != NULL)
++		out += buf;
++	int rc = pclose(fp);
++	if (exit_code)
++		*exit_code = WIFEXITED(rc) ? WEXITSTATUS(rc) : rc;
++	return out;
++}
++
++void CVpnMenu::loadConfig()
++{
++	vpn_type = "openvpn";
++	vpn_provider = "pia";
++	vpn_pop = "latvia";
++	vpn_cycle_pops = "";
++	vpn_autostart = 1;
++
++	std::string out = runCmd("/usr/bin/vpn-manager get-config 2>/dev/null");
++	std::istringstream iss(out);
++	std::string line;
++	while (std::getline(iss, line))
++	{
++		size_t eq = line.find('=');
++		if (eq == std::string::npos)
++			continue;
++		std::string k = trimLine(line.substr(0, eq));
++		std::string v = trimLine(line.substr(eq + 1));
++		if (k == "VPN_TYPE" && !v.empty())
++			vpn_type = v;
++		else if (k == "VPN_PROVIDER" && !v.empty())
++			vpn_provider = v;
++		else if (k == "VPN_POP")
++			vpn_pop = v;
++		else if (k == "VPN_CYCLE_POPS")
++			vpn_cycle_pops = v;
++		else if (k == "VPN_AUTOSTART")
++			vpn_autostart = (v == "1") ? 1 : 0;
++	}
++}
++
++void CVpnMenu::saveConfig()
++{
++	runCmd("/usr/bin/vpn-manager set-config VPN_TYPE \"" + vpn_type + "\"");
++	runCmd("/usr/bin/vpn-manager set-config VPN_PROVIDER \"" + vpn_provider + "\"");
++	runCmd("/usr/bin/vpn-manager set-config VPN_POP \"" + vpn_pop + "\"");
++	runCmd("/usr/bin/vpn-manager set-config VPN_CYCLE_POPS \"" + vpn_cycle_pops + "\"");
++	runCmd("/usr/bin/vpn-manager set-config VPN_AUTOSTART \"" + std::string(vpn_autostart ? "1" : "0") + "\"");
++}
++
++std::vector<std::string> CVpnMenu::listAvailablePops()
++{
++	std::vector<std::string> pops;
++	std::string out = runCmd("/usr/bin/vpn-manager list-pops \"" + vpn_provider + "\" \"" + vpn_type + "\" 2>/dev/null");
++	std::istringstream iss(out);
++	std::string line;
++	while (std::getline(iss, line))
++	{
++		std::string t = trimLine(line);
++		if (!t.empty())
++			pops.push_back(t);
++	}
++	return pops;
++}
++
++bool CVpnMenu::isPopInCycle(const std::string &pop)
++{
++	std::istringstream iss(vpn_cycle_pops);
++	std::string item;
++	while (std::getline(iss, item, ','))
++	{
++		if (trimLine(item) == pop)
++			return true;
++	}
++	return false;
++}
++
++void CVpnMenu::togglePopInCycle(const std::string &pop)
++{
++	std::vector<std::string> items;
++	std::istringstream iss(vpn_cycle_pops);
++	std::string item;
++	bool found = false;
++	while (std::getline(iss, item, ','))
++	{
++		std::string t = trimLine(item);
++		if (t.empty())
++			continue;
++		if (t == pop)
++			found = true;
++		else
++			items.push_back(t);
++	}
++	if (!found)
++		items.push_back(pop);
++
++	vpn_cycle_pops.clear();
++	for (size_t i = 0; i < items.size(); ++i)
++	{
++		if (i > 0)
++			vpn_cycle_pops += ",";
++		vpn_cycle_pops += items[i];
++	}
++	saveConfig();
++}
++
++int CVpnMenu::exec(CMenuTarget *parent, const std::string &actionKey)
++{
++	if (parent)
++		parent->hide();
++
++	loadConfig();
++
++	if (actionKey == "status")
++	{
++		showVpnStatus();
++		return menu_return::RETURN_REPAINT;
++	}
++	if (actionKey == "connect")
++	{
++		doConnect();
++		return menu_return::RETURN_REPAINT;
++	}
++	if (actionKey == "disconnect")
++	{
++		doDisconnect();
++		return menu_return::RETURN_REPAINT;
++	}
++	if (actionKey == "cycle_now")
++	{
++		doCycle();
++		return menu_return::RETURN_REPAINT;
++	}
++	if (actionKey == "select_pop")
++	{
++		return showPopSelectMenu();
++	}
++	if (actionKey == "select_cycle_pops")
++	{
++		return showCyclePopsMenu();
++	}
++	if (actionKey.compare(0, 8, "set_pop:") == 0)
++	{
++		vpn_pop = actionKey.substr(8);
++		saveConfig();
++		return menu_return::RETURN_EXIT;
++	}
++
++	return showMainMenu();
++}
++
++bool CVpnMenu::changeNotify(const neutrino_locale_t OptionName, void *Data)
++{
++	if (!Data)
++		return false;
++
++	int val = *(int *)Data;
++	if (OptionName == LOCALE_VPNMENU_TYPE)
++	{
++		if (val == 0)
++			vpn_type = "off";
++		else if (val == 1)
++			vpn_type = "openvpn";
++		else
++			vpn_type = "wireguard";
++		saveConfig();
++		return true;
++	}
++	if (OptionName == LOCALE_VPNMENU_PROVIDER)
++	{
++		if (val >= 0 && val < VPN_PROVIDER_COUNT)
++		{
++			vpn_provider = PROVIDER_IDS[val];
++			std::vector<std::string> pops = listAvailablePops();
++			if (!pops.empty())
++				vpn_pop = pops[0];
++			saveConfig();
++		}
++		return true;
++	}
++	if (OptionName == LOCALE_VPNMENU_AUTOSTART)
++	{
++		vpn_autostart = val ? 1 : 0;
++		saveConfig();
++		return true;
++	}
++	return false;
++}
++
++int CVpnMenu::showMainMenu()
++{
++	int type_idx = 1;
++	if (vpn_type == "off")
++		type_idx = 0;
++	else if (vpn_type == "wireguard")
++		type_idx = 2;
++
++	int prov_idx = 0;
++	for (int i = 0; i < VPN_PROVIDER_COUNT; ++i)
++	{
++		if (vpn_provider == PROVIDER_IDS[i])
++		{
++			prov_idx = i;
++			break;
++		}
++	}
++
++	CMenuWidget *m = new CMenuWidget(LOCALE_VPNMENU_HEAD, NEUTRINO_ICON_NETWORK, width);
++	m->addIntroItems();
++
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_STATUS, true, NULL, this, "status", CRCInput::RC_info));
++	m->addItem(GenericMenuSeparatorLine);
++
++	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_TYPE, &type_idx, VPN_TYPE_OPTIONS, VPN_TYPE_COUNT, true, this));
++	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_PROVIDER, &prov_idx, VPN_PROVIDER_OPTIONS, VPN_PROVIDER_COUNT, true, this));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_POP, true, vpn_pop.empty() ? "(none)" : vpn_pop.c_str(), this, "select_pop"));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_CYCLE_POPS, true, vpn_cycle_pops.empty() ? "(none)" : vpn_cycle_pops.c_str(), this, "select_cycle_pops"));
++	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_AUTOSTART, &vpn_autostart, VPN_OFF_ON_OPTIONS, VPN_OFF_ON_COUNT, true, this));
++
++	m->addItem(GenericMenuSeparatorLine);
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_CONNECT, true, NULL, this, "connect", CRCInput::RC_green));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_DISCONNECT, true, NULL, this, "disconnect", CRCInput::RC_red));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_CYCLE_NOW, true, NULL, this, "cycle_now", CRCInput::RC_yellow));
++
++	int res = m->exec(NULL, "");
++	delete m;
++	return res;
++}
++
++int CVpnMenu::showPopSelectMenu()
++{
++	std::vector<std::string> pops = listAvailablePops();
++	CMenuWidget *m = new CMenuWidget(LOCALE_VPNMENU_POP, NEUTRINO_ICON_NETWORK, width);
++	m->addIntroItems();
++
++	if (pops.empty())
++	{
++		std::string hint = "No configs in /etc/vpn/providers/" + vpn_provider + "/" + vpn_type;
++		m->addItem(new CMenuForwarder(hint.c_str(), false));
++	}
++	else
++	{
++		for (size_t i = 0; i < pops.size(); ++i)
++		{
++			std::string active = (pops[i] == vpn_pop) ? "ACTIVE" : "";
++			m->addItem(new CMenuForwarder(pops[i].c_str(), true, active.c_str(), this, ("set_pop:" + pops[i]).c_str()));
++		}
++	}
++
++	int res = m->exec(NULL, "");
++	delete m;
++	return res;
++}
++
++int CVpnMenu::showCyclePopsMenu()
++{
++	std::vector<std::string> pops = listAvailablePops();
++	std::vector<int> states(pops.size(), 0);
++	CMenuWidget *m = new CMenuWidget(LOCALE_VPNMENU_CYCLE_POPS, NEUTRINO_ICON_NETWORK, width);
++	m->addIntroItems();
++
++	if (pops.empty())
++	{
++		std::string hint = "No configs in /etc/vpn/providers/" + vpn_provider + "/" + vpn_type;
++		m->addItem(new CMenuForwarder(hint.c_str(), false));
++	}
++	else
++	{
++		for (size_t i = 0; i < pops.size(); ++i)
++		{
++			states[i] = isPopInCycle(pops[i]) ? 1 : 0;
++			m->addItem(new CMenuOptionChooser(pops[i].c_str(), &states[i], VPN_OFF_ON_OPTIONS, VPN_OFF_ON_COUNT, true));
++		}
++	}
++
++	int res = m->exec(NULL, "");
++	delete m;
++
++	if (!pops.empty())
++	{
++		vpn_cycle_pops.clear();
++		for (size_t i = 0; i < pops.size(); ++i)
++		{
++			if (states[i])
++			{
++				if (!vpn_cycle_pops.empty())
++					vpn_cycle_pops += ",";
++				vpn_cycle_pops += pops[i];
++			}
++		}
++		saveConfig();
++	}
++	return res;
++}
++
++void CVpnMenu::showVpnStatus()
++{
++	CHintBox hint(LOCALE_VPNMENU_HEAD, "Detecting VPN connection status...");
++	hint.paint();
++	std::string out = runCmd("/usr/bin/vpn-manager status 2>&1");
++	hint.hide();
++
++	if (out.empty())
++		out = "Unable to query /usr/bin/vpn-manager.";
++	ShowMsg(LOCALE_VPNMENU_HEAD, out.c_str(), CMsgBox::mbrBack, CMsgBox::mbBack);
++}
++
++void CVpnMenu::doConnect()
++{
++	std::string msg = "Connecting VPN (" + vpn_provider + " / " + vpn_pop + ")...";
++	CHintBox hint(LOCALE_VPNMENU_HEAD, msg.c_str());
++	hint.paint();
++	int rc = 0;
++	std::string out = runCmd("/usr/bin/vpn-manager connect 2>&1", &rc);
++	hint.hide();
++
++	ShowMsg(LOCALE_VPNMENU_HEAD, out.empty() ? (rc == 0 ? "VPN connected." : "VPN connection failed.") : out.c_str(), CMsgBox::mbrBack, CMsgBox::mbBack);
++}
++
++void CVpnMenu::doDisconnect()
++{
++	CHintBox hint(LOCALE_VPNMENU_HEAD, "Disconnecting VPN...");
++	hint.paint();
++	std::string out = runCmd("/usr/bin/vpn-manager disconnect 2>&1");
++	hint.hide();
++
++	ShowMsg(LOCALE_VPNMENU_HEAD, out.empty() ? "VPN disconnected." : out.c_str(), CMsgBox::mbrBack, CMsgBox::mbBack);
++}
++
++void CVpnMenu::doCycle()
++{
++	CHintBox hint(LOCALE_VPNMENU_HEAD, "Testing & cycling failover POPs...");
++	hint.paint();
++	int rc = 0;
++	std::string out = runCmd("/usr/bin/vpn-manager cycle 2>&1", &rc);
++	hint.hide();
++
++	loadConfig();
++	ShowMsg(LOCALE_VPNMENU_HEAD, out.empty() ? (rc == 0 ? "VPN POP connected." : "All POPs failed.") : out.c_str(), CMsgBox::mbrBack, CMsgBox::mbBack);
++}
+diff --git a/src/gui/vpnmenu.h b/src/gui/vpnmenu.h
+new file mode 100644
+index 000000000..a04053d75
+--- /dev/null
++++ b/src/gui/vpnmenu.h
+@@ -0,0 +1,40 @@
++#ifndef __vpnmenu__
++#define __vpnmenu__
++
++#include <string>
++#include <vector>
++#include <gui/widget/menue.h>
++
++class CVpnMenu : public CMenuTarget, public CChangeObserver
++{
++	private:
++		int width;
++		std::string vpn_type;
++		std::string vpn_provider;
++		std::string vpn_pop;
++		std::string vpn_cycle_pops;
++		int vpn_autostart;
++
++		std::string runCmd(const std::string &cmd, int *exit_code = NULL);
++		void loadConfig();
++		void saveConfig();
++		std::vector<std::string> listAvailablePops();
++		bool isPopInCycle(const std::string &pop);
++		void togglePopInCycle(const std::string &pop);
++
++		int showMainMenu();
++		int showPopSelectMenu();
++		int showCyclePopsMenu();
++		void showVpnStatus();
++		void doConnect();
++		void doDisconnect();
++		void doCycle();
++
++	public:
++		CVpnMenu();
++		~CVpnMenu() {}
++		int exec(CMenuTarget *parent, const std::string &actionKey);
++		bool changeNotify(const neutrino_locale_t OptionName, void *Data);
++};
++
++#endif
+diff --git a/src/neutrino_menue.cpp b/src/neutrino_menue.cpp
+index 021067fa2..eec4431bb 100644
+--- a/src/neutrino_menue.cpp
++++ b/src/neutrino_menue.cpp
+@@ -75,6 +75,7 @@
+ #include "gui/update.h"
+ #include "gui/poweroff_menu.h"
+ #include "gui/vfd_setup.h"
++#include "gui/vpnmenu.h"
+ #include "gui/videosettings.h"
+ #include "gui/widget/menue_options.h"
+ #include "driver/record.h"
+@@ -372,6 +373,11 @@ void CNeutrinoApp::InitMenuSettings()
+ 	mf->setHint(NEUTRINO_ICON_HINT_NETWORK, LOCALE_MENU_HINT_NETWORK);
+ 	personalize.addItem(MENU_SETTINGS, mf, &g_settings.personalize[SNeutrinoSettings::P_MSET_NETWORK]);
+ 
++	// vpn manager
++	mf = new CMenuForwarder(LOCALE_VPNMENU_HEAD, true, NULL, new CVpnMenu());
++	mf->setHint(NEUTRINO_ICON_HINT_NETWORK, LOCALE_VPNMENU_HINT);
++	personalize.addItem(MENU_SETTINGS, mf);
++
+ 	// record settings
+ 	if (g_settings.recording_type != CNeutrinoApp::RECORDING_OFF)
+ 	{
+diff --git a/src/system/locals.h b/src/system/locals.h
+index 65db2de34..c2d65aad4 100644
+--- a/src/system/locals.h
++++ b/src/system/locals.h
+@@ -3096,6 +3096,20 @@ typedef enum
+ 	LOCALE_VIDEOMENU_ZAPPINGMODE_HOLDTILLLOCK,
+ 	LOCALE_VIDEOMENU_ZAPPINGMODE_MUTE,
+ 	LOCALE_VIDEOMENU_ZAPPINGMODE_MUTETILLLOCK,
++	LOCALE_VPNMENU_AUTOSTART,
++	LOCALE_VPNMENU_CONNECT,
++	LOCALE_VPNMENU_CYCLE_NOW,
++	LOCALE_VPNMENU_CYCLE_POPS,
++	LOCALE_VPNMENU_DISCONNECT,
++	LOCALE_VPNMENU_HEAD,
++	LOCALE_VPNMENU_HINT,
++	LOCALE_VPNMENU_POP,
++	LOCALE_VPNMENU_PROVIDER,
++	LOCALE_VPNMENU_STATUS,
++	LOCALE_VPNMENU_TYPE,
++	LOCALE_VPNMENU_TYPE_OFF,
++	LOCALE_VPNMENU_TYPE_OPENVPN,
++	LOCALE_VPNMENU_TYPE_WIREGUARD,
+ 	LOCALE_WEATHER_API_KEY,
+ 	LOCALE_WEATHER_API_VERSION,
+ 	LOCALE_WEATHER_DIRECTION_E,
+diff --git a/src/system/locals_intern.h b/src/system/locals_intern.h
+index e60144db1..0410e58f4 100644
+--- a/src/system/locals_intern.h
++++ b/src/system/locals_intern.h
+@@ -3096,6 +3096,20 @@ const char * locale_real_names[] =
+ 	"videomenu.zappingmode_holdtilllock",
+ 	"videomenu.zappingmode_mute",
+ 	"videomenu.zappingmode_mutetilllock",
++	"vpnmenu.autostart",
++	"vpnmenu.connect",
++	"vpnmenu.cycle_now",
++	"vpnmenu.cycle_pops",
++	"vpnmenu.disconnect",
++	"vpnmenu.head",
++	"vpnmenu.hint",
++	"vpnmenu.pop",
++	"vpnmenu.provider",
++	"vpnmenu.status",
++	"vpnmenu.type",
++	"vpnmenu.type_off",
++	"vpnmenu.type_openvpn",
++	"vpnmenu.type_wireguard",
+ 	"weather.api_key",
+ 	"weather.api_version",
+ 	"weather.direction_e",
+-- 
+2.56.1.windows.2
+

@@ -43,26 +43,6 @@ index 7e27916f4..4b877802a 100644
  mainmenu.games Games
  mainmenu.head Main menu
  mainmenu.lua Lua Plugins
-@@ -1709,7 +1731,7 @@ menu.hint_scan_diseqc Select diseqc switch input for\nthis satellite
- menu.hint_scan_diseqcorder Diseqc command order for cascaded switches
- menu.hint_scan_diseqcrepeat Diseqc repeat for cascaded switches
- menu.hint_scan_diseqctype Select your diseqc / unicable choice\nwith 'advanced' you can use uncommited switches
--menu.hint_scan_fast CanalDigitaal/TéléSAT/TV Vlaanderen provider scan\nWARNING: diseqc config will be overwritten
-+menu.hint_scan_fast CanalDigitaal/TÃ©lÃ©SAT/TV Vlaanderen provider scan\nWARNING: diseqc config will be overwritten
- menu.hint_scan_fastdiseqc Start diseqc auto-configuration
- menu.hint_scan_fastprov Select provider to scan
- menu.hint_scan_fasttype Select fast scan type
-@@ -2618,8 +2640,8 @@ satsetup.fastscan_prov_hda HD Austria
- satsetup.fastscan_prov_hello Hello
- satsetup.fastscan_prov_skylink_c Skylink Czech
- satsetup.fastscan_prov_skylink_s Skylink Slovak
--satsetup.fastscan_prov_telesat_b TéléSAT Belgium
--satsetup.fastscan_prov_telesat_l TéléSAT Luxemburg
-+satsetup.fastscan_prov_telesat_b TÃ©lÃ©SAT Belgium
-+satsetup.fastscan_prov_telesat_l TÃ©lÃ©SAT Luxemburg
- satsetup.fastscan_prov_tvv_hd TV Vlaanderen (HD)
- satsetup.fastscan_prov_tvv_sd TV Vlaanderen (SD)
- satsetup.fastscan_sd SD only
 @@ -2824,6 +2846,11 @@ stringinput.space Space
  subtitles.charset Charset
  subtitles.head Subtitles
@@ -75,15 +55,6 @@ index 7e27916f4..4b877802a 100644
  terrestrialsetup.area Area
  terrestrialsetup.provider Terrestrial Provider
  testmenu Testmenu
-@@ -3079,7 +3106,7 @@ webtv.xml WebTV files
- webtv.xml.auto Auto-load WebTV files
- window_size Window size in %
- wizard.initial_settings Initial settings found
--wizard.install_settings Do you want to install channels for Astra 19.2°E?
-+wizard.install_settings Do you want to install channels for Astra 19.2Â°E?
- wizard.message_check_for_updates Update
- wizard.message_check_for_updates_ask_enable Should updates be checked automatically in future? The check up will run automatically at background on each startup. The check up can also be launched manually at any time and can be adjusted by the update settings.
- wizard.message_check_for_updates_ask_now Now check for updates?
 diff --git a/src/gui/Makefile.am b/src/gui/Makefile.am
 index 6884ae9dd..0c75b9483 100644
 --- a/src/gui/Makefile.am

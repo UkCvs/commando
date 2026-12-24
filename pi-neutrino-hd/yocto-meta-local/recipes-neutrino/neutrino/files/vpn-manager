@@ -1,0 +1,293 @@
+#!/bin/bash
+set -u
+
+VPN_DIR="/etc/vpn"
+VPN_CONF="$VPN_DIR/vpn.conf"
+PROVIDERS_DIR="$VPN_DIR/providers"
+
+ensure_dirs() {
+  mkdir -p "$VPN_DIR" /etc/wireguard /etc/openvpn
+  for p in pia nordvpn protonvpn surfshark expressvpn custom; do
+    mkdir -p "$PROVIDERS_DIR/$p/openvpn" "$PROVIDERS_DIR/$p/wireguard"
+  done
+  if [ ! -f "$VPN_CONF" ]; then
+    cat <<'EOF' > "$VPN_CONF"
+VPN_TYPE=openvpn
+VPN_PROVIDER=pia
+VPN_POP=latvia
+VPN_CYCLE_POPS=latvia,uk_london,ireland,nl_netherlands_streaming_optimized
+VPN_AUTOSTART=1
+EOF
+  fi
+}
+
+load_conf() {
+  ensure_dirs
+  VPN_TYPE="openvpn"
+  VPN_PROVIDER="pia"
+  VPN_POP="latvia"
+  VPN_CYCLE_POPS=""
+  VPN_AUTOSTART="1"
+  # shellcheck disable=SC1090
+  . "$VPN_CONF"
+}
+
+get_config() {
+  ensure_dirs
+  cat "$VPN_CONF"
+}
+
+set_config() {
+  local key="$1"
+  local val="$2"
+  ensure_dirs
+  if grep -q "^${key}=" "$VPN_CONF"; then
+    sed -i "s|^${key}=.*|${key}=${val}|" "$VPN_CONF"
+  else
+    echo "${key}=${val}" >> "$VPN_CONF"
+  fi
+}
+
+list_pops() {
+  local prov="${1:-pia}"
+  local vtype="${2:-openvpn}"
+  ensure_dirs
+  if [ "$vtype" = "off" ]; then
+    return 0
+  fi
+
+  local dirs=("$PROVIDERS_DIR/$prov/$vtype")
+  if [ "$prov" = "pia" ] && [ "$vtype" = "openvpn" ] && [ -d /etc/openvpn/pia-regions ]; then
+    dirs+=("/etc/openvpn/pia-regions")
+  fi
+  if [ "$prov" = "custom" ] && [ "$vtype" = "wireguard" ] && [ -d /etc/wireguard ]; then
+    dirs+=("/etc/wireguard")
+  fi
+
+  {
+    for d in "${dirs[@]}"; do
+      [ -d "$d" ] || continue
+      for f in "$d"/*.conf "$d"/*.ovpn; do
+        [ -f "$f" ] || continue
+        local b
+        b="$(basename "$f")"
+        b="${b%.conf}"
+        b="${b%.ovpn}"
+        [ "$b" = "wg0" ] && [ "$d" = "/etc/wireguard" ] && continue
+        echo "$b"
+      done
+    done
+  } | sort -u
+}
+
+find_pop_file() {
+  local prov="$1"
+  local vtype="$2"
+  local pop="$3"
+  local candidates=(
+    "$PROVIDERS_DIR/$prov/$vtype/${pop}.conf"
+    "$PROVIDERS_DIR/$prov/$vtype/${pop}.ovpn"
+  )
+  if [ "$prov" = "pia" ] && [ "$vtype" = "openvpn" ]; then
+    candidates+=("/etc/openvpn/pia-regions/${pop}.conf" "/etc/openvpn/pia-regions/${pop}.ovpn")
+  fi
+  if [ "$prov" = "custom" ] && [ "$vtype" = "wireguard" ]; then
+    candidates+=("/etc/wireguard/${pop}.conf")
+  fi
+  for c in "${candidates[@]}"; do
+    if [ -f "$c" ]; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+do_disconnect() {
+  systemctl stop openvpn@pia 2>/dev/null || true
+  systemctl stop openvpn 2>/dev/null || true
+  if command -v wg-quick >/dev/null 2>&1; then
+    wg-quick down wg0 2>/dev/null || true
+  fi
+  ip link delete wg0 2>/dev/null || true
+  killall openvpn 2>/dev/null || true
+  echo "VPN disconnected."
+}
+
+do_status() {
+  load_conf
+  local state="Disconnected"
+  local active_type="None"
+  local iface="none"
+  local tun_ip="none"
+
+  if ip link show wg0 >/dev/null 2>&1; then
+    iface="wg0"
+    active_type="WireGuard"
+    tun_ip="$(ip -4 addr show wg0 | awk '/inet /{print $2; exit}')"
+    [ -n "$tun_ip" ] && state="Connected"
+  elif ip link show tun0 >/dev/null 2>&1; then
+    iface="tun0"
+    active_type="OpenVPN"
+    tun_ip="$(ip -4 addr show tun0 | awk '/inet /{print $2; exit}')"
+    [ -n "$tun_ip" ] && state="Connected"
+  fi
+
+  local pub_json=""
+  local pub_ip="unknown"
+  local pub_country="unknown"
+  local pub_org=""
+  if command -v curl >/dev/null 2>&1; then
+    pub_json="$(curl -fsS --max-time 4 https://ipinfo.io/json 2>/dev/null || true)"
+    if [ -n "$pub_json" ]; then
+      pub_ip="$(echo "$pub_json" | sed -n 's/.*"ip":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+      pub_country="$(echo "$pub_json" | sed -n 's/.*"country":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+      pub_org="$(echo "$pub_json" | sed -n 's/.*"org":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+    else
+      pub_ip="$(curl -fsS --max-time 4 https://ifconfig.me 2>/dev/null || echo unknown)"
+    fi
+  fi
+
+  echo "Status: $state"
+  echo "Active Type: $active_type ($iface)"
+  echo "Tunnel IP: ${tun_ip:-none}"
+  echo "Configured: $VPN_PROVIDER / $VPN_TYPE / ${VPN_POP:-none}"
+  echo "Public IP: ${pub_ip:-unknown}"
+  [ -n "$pub_country" ] && echo "Country: $pub_country"
+  [ -n "$pub_org" ] && echo "Network: $pub_org"
+}
+
+do_connect() {
+  load_conf
+  if [ "$VPN_TYPE" = "off" ]; then
+    do_disconnect
+    return 0
+  fi
+
+  if [ -z "$VPN_POP" ]; then
+    echo "No POP selected for $VPN_PROVIDER ($VPN_TYPE)."
+    return 1
+  fi
+
+  local cfg
+  if ! cfg="$(find_pop_file "$VPN_PROVIDER" "$VPN_TYPE" "$VPN_POP")"; then
+    echo "Config not found for $VPN_PROVIDER / $VPN_TYPE / $VPN_POP"
+    return 1
+  fi
+
+  do_disconnect >/dev/null 2>&1
+
+  if [ "$VPN_TYPE" = "openvpn" ]; then
+    cp -f "$cfg" /etc/openvpn/pia.conf
+    local auth_file=""
+    if [ -f "$PROVIDERS_DIR/$VPN_PROVIDER/auth.txt" ]; then
+      auth_file="$PROVIDERS_DIR/$VPN_PROVIDER/auth.txt"
+    elif [ "$VPN_PROVIDER" = "pia" ] && [ -f /etc/openvpn/pia-auth.txt ]; then
+      auth_file="/etc/openvpn/pia-auth.txt"
+    fi
+    if [ -n "$auth_file" ]; then
+      if grep -q "^auth-user-pass" /etc/openvpn/pia.conf; then
+        sed -i "s|^auth-user-pass.*|auth-user-pass $auth_file|" /etc/openvpn/pia.conf
+      else
+        echo "auth-user-pass $auth_file" >> /etc/openvpn/pia.conf
+      fi
+    fi
+
+    if systemctl list-unit-files openvpn@pia.service >/dev/null 2>&1; then
+      systemctl restart openvpn@pia
+    else
+      openvpn --config /etc/openvpn/pia.conf --daemon vpn-openvpn
+    fi
+
+    local i=0
+    while [ $i -lt 12 ]; do
+      if ip -4 addr show tun0 2>/dev/null | grep -q "inet "; then
+        echo "Connected via OpenVPN ($VPN_PROVIDER / $VPN_POP)."
+        ip -4 addr show tun0 | awk '/inet /{print "Tunnel IP: " $2; exit}'
+        return 0
+      fi
+      sleep 1
+      i=$((i + 1))
+    done
+    echo "Timed out waiting for tun0 ($VPN_PROVIDER / $VPN_POP)."
+    return 1
+  fi
+
+  if [ "$VPN_TYPE" = "wireguard" ]; then
+    if ! command -v wg-quick >/dev/null 2>&1; then
+      echo "WireGuard tools (wg-quick) not installed."
+      return 1
+    fi
+    cp -f "$cfg" /etc/wireguard/wg0.conf
+    chmod 600 /etc/wireguard/wg0.conf
+    if wg-quick up wg0; then
+      echo "Connected via WireGuard ($VPN_PROVIDER / $VPN_POP)."
+      ip -4 addr show wg0 | awk '/inet /{print "Tunnel IP: " $2; exit}'
+      return 0
+    else
+      echo "Failed to bring up WireGuard wg0 ($VPN_POP)."
+      return 1
+    fi
+  fi
+
+  echo "Unknown VPN type: $VPN_TYPE"
+  return 1
+}
+
+do_cycle() {
+  load_conf
+  if [ "$VPN_TYPE" = "off" ]; then
+    echo "VPN Type is Off. Set OpenVPN or WireGuard first."
+    return 1
+  fi
+
+  if (ip -4 addr show tun0 2>/dev/null | grep -q "inet " || ip -4 addr show wg0 2>/dev/null | grep -q "inet "); then
+    if curl -fsS --max-time 4 https://ifconfig.me >/dev/null 2>&1; then
+      echo "Current VPN ($VPN_PROVIDER / $VPN_POP) is already connected and online."
+      return 0
+    fi
+  fi
+
+  local candidates=()
+  [ -n "$VPN_POP" ] && candidates+=("$VPN_POP")
+  IFS=',' read -ra cycle_arr <<< "$VPN_CYCLE_POPS"
+  for p in "${cycle_arr[@]}"; do
+    p="$(echo "$p" | xargs)"
+    [ -z "$p" ] && continue
+    local seen=0
+    for c in "${candidates[@]:-}"; do
+      [ "$c" = "$p" ] && seen=1
+    done
+    [ $seen -eq 0 ] && candidates+=("$p")
+  done
+
+  if [ ${#candidates[@]} -eq 0 ]; then
+    echo "No POPs configured to cycle."
+    return 1
+  fi
+
+  for p in "${candidates[@]}"; do
+    set_config VPN_POP "$p"
+    if do_connect >/dev/null 2>&1 && curl -fsS --max-time 5 https://ifconfig.me >/dev/null 2>&1; then
+      echo "Connected & verified on POP: $p ($VPN_PROVIDER / $VPN_TYPE)"
+      return 0
+    fi
+  done
+
+  echo "All selected POPs failed to connect."
+  return 1
+}
+
+case "${1:-status}" in
+  get-config) get_config ;;
+  set-config) set_config "${2:-}" "${3:-}" ;;
+  list-pops) list_pops "${2:-pia}" "${3:-openvpn}" ;;
+  status) do_status ;;
+  connect) do_connect ;;
+  disconnect) do_disconnect ;;
+  cycle) do_cycle ;;
+  *)
+    echo "Usage: $0 {status|connect|disconnect|cycle|get-config|set-config K V|list-pops PROV TYPE}"
+    exit 1
+    ;;
+esac
