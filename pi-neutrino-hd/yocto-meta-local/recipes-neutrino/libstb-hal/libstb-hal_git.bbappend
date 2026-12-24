@@ -19,8 +19,8 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 s = s.replace('#include "playback_gst.h"', '#include "playback_gst.h"\n#include "raspi_dispmanx_sink.inc"', 1)
-s = s.replace('int m_buffer_size = 5 * 1024 * 1024;', 'int m_buffer_size = 1 * 1024 * 1024;')
-s = s.replace('5LL * GST_SECOND', '1LL * GST_SECOND')
+s = s.replace('int m_buffer_size = 5 * 1024 * 1024;', 'int m_buffer_size = 3 * 1024 * 1024;')
+s = s.replace('5LL * GST_SECOND', '3LL * GST_SECOND')
 s = s.replace('flags |= GST_PLAY_FLAG_BUFFERING;', '/* live IPTV: do not pause on GST_PLAY_FLAG_BUFFERING */')
 s = s.replace(
     'g_object_set(G_OBJECT(m_gst_playbin), "flags", flags, NULL);',

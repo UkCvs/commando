@@ -210,10 +210,11 @@ static GstElement *raspi_create_video_sink(void)
 	g_object_set(G_OBJECT(appsink),
 		"caps", caps,
 		"emit-signals", TRUE,
-		"max-buffers", 1,
+		"max-buffers", 4,
 		"drop", TRUE,
 		"sync", TRUE,
 		"qos", TRUE,
+		"max-lateness", (gint64)200000000,
 		NULL);
 	gst_caps_unref(caps);
 	g_signal_connect(appsink, "new-sample", G_CALLBACK(raspi_on_new_sample), NULL);
