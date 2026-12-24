@@ -48,6 +48,36 @@ set_config() {
   fi
 }
 
+get_auth() {
+  local prov="${1:-pia}"
+  ensure_dirs
+  local af="$PROVIDERS_DIR/$prov/auth.txt"
+  if [ ! -f "$af" ] && [ "$prov" = "pia" ] && [ -f /etc/openvpn/pia-auth.txt ]; then
+    af="/etc/openvpn/pia-auth.txt"
+  fi
+  local u=""
+  local p=""
+  if [ -f "$af" ]; then
+    u="$(sed -n '1p' "$af" | tr -d '\r\n')"
+    p="$(sed -n '2p' "$af" | tr -d '\r\n')"
+  fi
+  printf 'USER=%s\nPASS=%s\n' "$u" "$p"
+}
+
+set_auth() {
+  local prov="${1:-pia}"
+  local u="${2:-}"
+  local p="${3:-}"
+  ensure_dirs
+  local af="$PROVIDERS_DIR/$prov/auth.txt"
+  printf '%s\n%s\n' "$u" "$p" > "$af"
+  chmod 600 "$af"
+  if [ "$prov" = "pia" ]; then
+    printf '%s\n%s\n' "$u" "$p" > /etc/openvpn/pia-auth.txt
+    chmod 600 /etc/openvpn/pia-auth.txt
+  fi
+}
+
 list_pops() {
   local prov="${1:-pia}"
   local vtype="${2:-openvpn}"
@@ -281,6 +311,8 @@ do_cycle() {
 case "${1:-status}" in
   get-config) get_config ;;
   set-config) set_config "${2:-}" "${3:-}" ;;
+  get-auth) get_auth "${2:-pia}" ;;
+  set-auth) set_auth "${2:-pia}" "${3:-}" "${4:-}" ;;
   list-pops) list_pops "${2:-pia}" "${3:-openvpn}" ;;
   status) do_status ;;
   connect) do_connect ;;

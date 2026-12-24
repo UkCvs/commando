@@ -1,25 +1,25 @@
-From eeb298be367783d9bd4b28a38d603d1d53a9688f Mon Sep 17 00:00:00 2001
+From 32892d32068c93e1f5bb48621d49f44a601beb4b Mon Sep 17 00:00:00 2001
 From: UKCVS Builder <builder@localhost>
 Date: Thu, 24 Dec 2026 20:56:10 +0000
 Subject: [PATCH] Add VPN Manager menu under System settings
 
 ---
- data/locale/english.locale |  14 ++
+ data/locale/english.locale |  16 ++
  src/gui/Makefile.am        |   1 +
- src/gui/vpnmenu.cpp        | 421 +++++++++++++++++++++++++++++++++++++
- src/gui/vpnmenu.h          |  40 ++++
+ src/gui/vpnmenu.cpp        | 467 +++++++++++++++++++++++++++++++++++++
+ src/gui/vpnmenu.h          |  44 ++++
  src/neutrino_menue.cpp     |   7 +
- src/system/locals.h        |  14 ++
- src/system/locals_intern.h |  14 ++
- 7 files changed, 511 insertions(+)
+ src/system/locals.h        |  16 ++
+ src/system/locals_intern.h |  16 ++
+ 7 files changed, 567 insertions(+)
  create mode 100644 src/gui/vpnmenu.cpp
  create mode 100644 src/gui/vpnmenu.h
 
 diff --git a/data/locale/english.locale b/data/locale/english.locale
-index f0b99c2eb..3f4406177 100644
+index f0b99c2eb..5fe502f19 100644
 --- a/data/locale/english.locale
 +++ b/data/locale/english.locale
-@@ -3069,6 +3069,20 @@ videomenu.zappingmode_hold Hold screen
+@@ -3069,6 +3069,22 @@ videomenu.zappingmode_hold Hold screen
  videomenu.zappingmode_holdtilllock Hold screen until lock
  videomenu.zappingmode_mute Black screen
  videomenu.zappingmode_mutetilllock Black screen until lock
@@ -30,6 +30,7 @@ index f0b99c2eb..3f4406177 100644
 +vpnmenu.disconnect Disconnect VPN
 +vpnmenu.head VPN Manager
 +vpnmenu.hint Configure OpenVPN / WireGuard, check status, and cycle failover POPs
++vpnmenu.password VPN Password
 +vpnmenu.pop Primary POP / Region
 +vpnmenu.provider VPN Provider
 +vpnmenu.status Detect / Show VPN Status
@@ -37,6 +38,7 @@ index f0b99c2eb..3f4406177 100644
 +vpnmenu.type_off Off (Direct)
 +vpnmenu.type_openvpn OpenVPN
 +vpnmenu.type_wireguard WireGuard
++vpnmenu.username VPN Username
  weather.api_key Weather API key (OpenWeather)
  weather.api_version Weather API version
  weather.direction_e E
@@ -54,10 +56,10 @@ index 0c75b9483..d18fe0a83 100644
  	dboxinfo.cpp \
 diff --git a/src/gui/vpnmenu.cpp b/src/gui/vpnmenu.cpp
 new file mode 100644
-index 000000000..328e58d74
+index 000000000..f713cce5a
 --- /dev/null
 +++ b/src/gui/vpnmenu.cpp
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,467 @@
 +#ifdef HAVE_CONFIG_H
 +#include <config.h>
 +#endif
@@ -72,6 +74,7 @@ index 000000000..328e58d74
 +#include <neutrino.h>
 +#include <driver/screen_max.h>
 +#include <gui/widget/hintbox.h>
++#include <gui/widget/keyboard_input.h>
 +#include <gui/widget/msgbox.h>
 +#include <gui/widget/icons.h>
 +
@@ -79,6 +82,20 @@ index 000000000..328e58d74
 +
 +namespace
 +{
++std::string shellQuote(const std::string &s)
++{
++	std::string out = "'";
++	for (size_t i = 0; i < s.size(); ++i)
++	{
++		if (s[i] == '\'')
++			out += "'\\''";
++		else
++			out += s[i];
++	}
++	out += "'";
++	return out;
++}
++
 +std::string trimLine(const std::string &s)
 +{
 +	size_t start = s.find_first_not_of(" \t\r\n");
@@ -178,6 +195,28 @@ index 000000000..328e58d74
 +		else if (k == "VPN_AUTOSTART")
 +			vpn_autostart = (v == "1") ? 1 : 0;
 +	}
++	loadAuth();
++}
++
++void CVpnMenu::loadAuth()
++{
++	vpn_username.clear();
++	vpn_password.clear();
++	std::string out = runCmd("/usr/bin/vpn-manager get-auth " + shellQuote(vpn_provider) + " 2>/dev/null");
++	std::istringstream iss(out);
++	std::string line;
++	while (std::getline(iss, line))
++	{
++		if (line.compare(0, 5, "USER=") == 0)
++			vpn_username = trimLine(line.substr(5));
++		else if (line.compare(0, 5, "PASS=") == 0)
++			vpn_password = trimLine(line.substr(5));
++	}
++}
++
++void CVpnMenu::saveAuth()
++{
++	runCmd("/usr/bin/vpn-manager set-auth " + shellQuote(vpn_provider) + " " + shellQuote(vpn_username) + " " + shellQuote(vpn_password));
 +}
 +
 +void CVpnMenu::saveConfig()
@@ -292,6 +331,12 @@ index 000000000..328e58d74
 +
 +bool CVpnMenu::changeNotify(const neutrino_locale_t OptionName, void *Data)
 +{
++	if (OptionName == LOCALE_VPNMENU_USERNAME || OptionName == LOCALE_VPNMENU_PASSWORD)
++	{
++		saveAuth();
++		return true;
++	}
++
 +	if (!Data)
 +		return false;
 +
@@ -316,6 +361,7 @@ index 000000000..328e58d74
 +			if (!pops.empty())
 +				vpn_pop = pops[0];
 +			saveConfig();
++			loadAuth();
 +		}
 +		return true;
 +	}
@@ -354,6 +400,8 @@ index 000000000..328e58d74
 +
 +	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_TYPE, &type_idx, VPN_TYPE_OPTIONS, VPN_TYPE_COUNT, true, this));
 +	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_PROVIDER, &prov_idx, VPN_PROVIDER_OPTIONS, VPN_PROVIDER_COUNT, true, this));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_USERNAME, true, vpn_username, new CKeyboardInput(LOCALE_VPNMENU_USERNAME, &vpn_username, 64, this)));
++	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_PASSWORD, true, vpn_password, new CKeyboardInput(LOCALE_VPNMENU_PASSWORD, &vpn_password, 64, this)));
 +	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_POP, true, vpn_pop.empty() ? "(none)" : vpn_pop.c_str(), this, "select_pop"));
 +	m->addItem(new CMenuForwarder(LOCALE_VPNMENU_CYCLE_POPS, true, vpn_cycle_pops.empty() ? "(none)" : vpn_cycle_pops.c_str(), this, "select_cycle_pops"));
 +	m->addItem(new CMenuOptionChooser(LOCALE_VPNMENU_AUTOSTART, &vpn_autostart, VPN_OFF_ON_OPTIONS, VPN_OFF_ON_COUNT, true, this));
@@ -481,10 +529,10 @@ index 000000000..328e58d74
 +}
 diff --git a/src/gui/vpnmenu.h b/src/gui/vpnmenu.h
 new file mode 100644
-index 000000000..a04053d75
+index 000000000..63ba12ea0
 --- /dev/null
 +++ b/src/gui/vpnmenu.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +#ifndef __vpnmenu__
 +#define __vpnmenu__
 +
@@ -500,11 +548,15 @@ index 000000000..a04053d75
 +		std::string vpn_provider;
 +		std::string vpn_pop;
 +		std::string vpn_cycle_pops;
++		std::string vpn_username;
++		std::string vpn_password;
 +		int vpn_autostart;
 +
 +		std::string runCmd(const std::string &cmd, int *exit_code = NULL);
 +		void loadConfig();
 +		void saveConfig();
++		void loadAuth();
++		void saveAuth();
 +		std::vector<std::string> listAvailablePops();
 +		bool isPopInCycle(const std::string &pop);
 +		void togglePopInCycle(const std::string &pop);
@@ -551,10 +603,10 @@ index 021067fa2..5f7270a66 100644
  	if (g_settings.recording_type != CNeutrinoApp::RECORDING_OFF)
  	{
 diff --git a/src/system/locals.h b/src/system/locals.h
-index 65db2de34..c2d65aad4 100644
+index 65db2de34..ab98f8734 100644
 --- a/src/system/locals.h
 +++ b/src/system/locals.h
-@@ -3096,6 +3096,20 @@ typedef enum
+@@ -3096,6 +3096,22 @@ typedef enum
  	LOCALE_VIDEOMENU_ZAPPINGMODE_HOLDTILLLOCK,
  	LOCALE_VIDEOMENU_ZAPPINGMODE_MUTE,
  	LOCALE_VIDEOMENU_ZAPPINGMODE_MUTETILLLOCK,
@@ -565,6 +617,7 @@ index 65db2de34..c2d65aad4 100644
 +	LOCALE_VPNMENU_DISCONNECT,
 +	LOCALE_VPNMENU_HEAD,
 +	LOCALE_VPNMENU_HINT,
++	LOCALE_VPNMENU_PASSWORD,
 +	LOCALE_VPNMENU_POP,
 +	LOCALE_VPNMENU_PROVIDER,
 +	LOCALE_VPNMENU_STATUS,
@@ -572,14 +625,15 @@ index 65db2de34..c2d65aad4 100644
 +	LOCALE_VPNMENU_TYPE_OFF,
 +	LOCALE_VPNMENU_TYPE_OPENVPN,
 +	LOCALE_VPNMENU_TYPE_WIREGUARD,
++	LOCALE_VPNMENU_USERNAME,
  	LOCALE_WEATHER_API_KEY,
  	LOCALE_WEATHER_API_VERSION,
  	LOCALE_WEATHER_DIRECTION_E,
 diff --git a/src/system/locals_intern.h b/src/system/locals_intern.h
-index e60144db1..0410e58f4 100644
+index e60144db1..ba492b62c 100644
 --- a/src/system/locals_intern.h
 +++ b/src/system/locals_intern.h
-@@ -3096,6 +3096,20 @@ const char * locale_real_names[] =
+@@ -3096,6 +3096,22 @@ const char * locale_real_names[] =
  	"videomenu.zappingmode_holdtilllock",
  	"videomenu.zappingmode_mute",
  	"videomenu.zappingmode_mutetilllock",
@@ -590,6 +644,7 @@ index e60144db1..0410e58f4 100644
 +	"vpnmenu.disconnect",
 +	"vpnmenu.head",
 +	"vpnmenu.hint",
++	"vpnmenu.password",
 +	"vpnmenu.pop",
 +	"vpnmenu.provider",
 +	"vpnmenu.status",
@@ -597,6 +652,7 @@ index e60144db1..0410e58f4 100644
 +	"vpnmenu.type_off",
 +	"vpnmenu.type_openvpn",
 +	"vpnmenu.type_wireguard",
++	"vpnmenu.username",
  	"weather.api_key",
  	"weather.api_version",
  	"weather.direction_e",
