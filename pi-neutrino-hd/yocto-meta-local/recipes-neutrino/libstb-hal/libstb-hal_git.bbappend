@@ -24,7 +24,7 @@ s = s.replace('5LL * GST_SECOND', '3LL * GST_SECOND')
 s = s.replace('flags |= GST_PLAY_FLAG_BUFFERING;', '/* live IPTV: do not pause on GST_PLAY_FLAG_BUFFERING */')
 s = s.replace(
     'g_object_set(G_OBJECT(m_gst_playbin), "flags", flags, NULL);',
-    'g_object_set(G_OBJECT(m_gst_playbin), "flags", flags, NULL);\n\t\t{\n\t\t\tGstElement *vsink = raspi_create_video_sink();\n\t\t\tif (vsink)\n\t\t\t\tg_object_set(G_OBJECT(m_gst_playbin), "video-sink", vsink, NULL);\n\t\t}'
+    'g_object_set(G_OBJECT(m_gst_playbin), "flags", flags, NULL);\n\t\t{\n\t\t\tGstClock *sysclk = gst_system_clock_obtain();\n\t\t\tif (sysclk) {\n\t\t\t\tgst_pipeline_use_clock(GST_PIPELINE(m_gst_playbin), sysclk);\n\t\t\t\tgst_object_unref(sysclk);\n\t\t\t}\n\t\t\tGstElement *vsink = raspi_create_video_sink();\n\t\t\tif (vsink)\n\t\t\t\tg_object_set(G_OBJECT(m_gst_playbin), "video-sink", vsink, NULL);\n\t\t\tGstElement *asink = gst_element_factory_make("alsasink", "raspi-audiosink");\n\t\t\tif (asink) {\n\t\t\t\tg_object_set(G_OBJECT(asink), "provide-clock", FALSE, "buffer-time", (gint64)400000, NULL);\n\t\t\t\tg_object_set(G_OBJECT(m_gst_playbin), "audio-sink", asink, NULL);\n\t\t\t}\n\t\t}'
 )
 s = s.replace('m_gst_playbin = NULL;\n\n}', 'm_gst_playbin = NULL;\n\traspi_cleanup_video_sink();\n\n}')
 s = s.replace('bool cPlayback::Stop(void)\n{\n\tif (playing == false)\n\t\treturn false;', 'bool cPlayback::Stop(void)\n{\n\tif (playing == false) {\n\t\traspi_cleanup_video_sink();\n\t\treturn false;\n\t}')
