@@ -1,4 +1,4 @@
-From 770332f14a8a5dbd478131fcadbd94e34ab2254f Mon Sep 17 00:00:00 2001
+From eeb298be367783d9bd4b28a38d603d1d53a9688f Mon Sep 17 00:00:00 2001
 From: UKCVS Builder <builder@localhost>
 Date: Thu, 24 Dec 2026 20:56:10 +0000
 Subject: [PATCH] Add VPN Manager menu under System settings
@@ -8,10 +8,10 @@ Subject: [PATCH] Add VPN Manager menu under System settings
  src/gui/Makefile.am        |   1 +
  src/gui/vpnmenu.cpp        | 421 +++++++++++++++++++++++++++++++++++++
  src/gui/vpnmenu.h          |  40 ++++
- src/neutrino_menue.cpp     |   6 +
+ src/neutrino_menue.cpp     |   7 +
  src/system/locals.h        |  14 ++
  src/system/locals_intern.h |  14 ++
- 7 files changed, 510 insertions(+)
+ 7 files changed, 511 insertions(+)
  create mode 100644 src/gui/vpnmenu.cpp
  create mode 100644 src/gui/vpnmenu.h
 
@@ -526,7 +526,7 @@ index 000000000..a04053d75
 +
 +#endif
 diff --git a/src/neutrino_menue.cpp b/src/neutrino_menue.cpp
-index 021067fa2..eec4431bb 100644
+index 021067fa2..5f7270a66 100644
 --- a/src/neutrino_menue.cpp
 +++ b/src/neutrino_menue.cpp
 @@ -75,6 +75,7 @@
@@ -537,14 +537,15 @@ index 021067fa2..eec4431bb 100644
  #include "gui/videosettings.h"
  #include "gui/widget/menue_options.h"
  #include "driver/record.h"
-@@ -372,6 +373,11 @@ void CNeutrinoApp::InitMenuSettings()
+@@ -372,6 +373,12 @@ void CNeutrinoApp::InitMenuSettings()
  	mf->setHint(NEUTRINO_ICON_HINT_NETWORK, LOCALE_MENU_HINT_NETWORK);
  	personalize.addItem(MENU_SETTINGS, mf, &g_settings.personalize[SNeutrinoSettings::P_MSET_NETWORK]);
  
 +	// vpn manager
++	static int vpn_personalize_mode = CPersonalizeGui::PERSONALIZE_MODE_VISIBLE;
 +	mf = new CMenuForwarder(LOCALE_VPNMENU_HEAD, true, NULL, new CVpnMenu());
 +	mf->setHint(NEUTRINO_ICON_HINT_NETWORK, LOCALE_VPNMENU_HINT);
-+	personalize.addItem(MENU_SETTINGS, mf);
++	personalize.addItem(MENU_SETTINGS, mf, &vpn_personalize_mode, false, CPersonalizeGui::PERSONALIZE_SHOW_NO);
 +
  	// record settings
  	if (g_settings.recording_type != CNeutrinoApp::RECORDING_OFF)
