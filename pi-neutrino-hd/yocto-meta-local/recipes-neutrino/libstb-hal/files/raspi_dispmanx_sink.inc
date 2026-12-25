@@ -3,6 +3,8 @@
 #include <gst/video/video.h>
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <vector>
 
 static pthread_mutex_t g_raspi_vid_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -89,6 +91,27 @@ static GstFlowReturn raspi_on_new_sample(GstElement *sink, gpointer /*user_data*
 
 	int w = GST_VIDEO_FRAME_WIDTH(&vframe);
 	int h = GST_VIDEO_FRAME_HEIGHT(&vframe);
+
+	// Smooth local frame pacing (immune to live IPTV PTS jumps)
+	static GstClockTime s_prev_pts = GST_CLOCK_TIME_NONE;
+	static uint64_t s_prev_wall_us = 0;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	uint64_t now_us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000ULL);
+	GstClockTime pts = GST_BUFFER_PTS(buf);
+	if (GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(s_prev_pts) && pts > s_prev_pts)
+	{
+		uint64_t d_pts_us = (uint64_t)((pts - s_prev_pts) / 1000ULL);
+		uint64_t d_wall_us = now_us - s_prev_wall_us;
+		if (d_pts_us > 0 && d_pts_us <= 100000ULL && d_pts_us > d_wall_us)
+		{
+			usleep((useconds_t)(d_pts_us - d_wall_us));
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			now_us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000ULL);
+		}
+	}
+	s_prev_pts = pts;
+	s_prev_wall_us = now_us;
 	int y_pitch = ALIGN_UP(w, 32);
 	int uv_pitch = y_pitch / 2;
 	int y_h = ALIGN_UP(h, 16);
@@ -221,9 +244,8 @@ static GstElement *raspi_create_video_sink(void)
 		"emit-signals", TRUE,
 		"max-buffers", 4,
 		"drop", TRUE,
-		"sync", TRUE,
-		"qos", TRUE,
-		"max-lateness", (gint64)200000000,
+		"sync", FALSE,
+		"qos", FALSE,
 		NULL);
 	gst_caps_unref(caps);
 	g_signal_connect(appsink, "new-sample", G_CALLBACK(raspi_on_new_sample), NULL);
