@@ -200,7 +200,7 @@ static GstFlowReturn raspi_on_new_sample(GstElement *sink, gpointer /*user_data*
 					{
 						vc_dispmanx_element_change_source(upd, g_raspi_elem, g_raspi_res[g_raspi_curr]);
 					}
-					vc_dispmanx_update_submit_sync(upd);
+					vc_dispmanx_update_submit(upd, NULL, NULL);
 				}
 				g_raspi_curr = !g_raspi_curr;
 			}
